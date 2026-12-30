@@ -12,6 +12,7 @@ export function createVoiceInput(props: { onText: (text: string) => void; onErro
   let session: Dictation | undefined
   let heard = false
   let disposed = false
+  let discarding = false
 
   async function toggle() {
     if (state() === "transcribing") return
@@ -24,16 +25,18 @@ export function createVoiceInput(props: { onText: (text: string) => void; onErro
     setState("recording")
     await dictate({
       onText: (text) => {
-        if (disposed) return
+        if (disposed || discarding) return
         heard = true
         props.onText(text)
       },
       onClose: (error) => {
         session = undefined
+        const discarded = discarding
+        discarding = false
         if (disposed) return
         setState("idle")
         if (error) props.onError(error.message)
-        else if (!heard) props.onError("No speech detected.")
+        else if (!heard && !discarded) props.onError("No speech detected.")
       },
     }).then(
       (next) => {
@@ -48,12 +51,20 @@ export function createVoiceInput(props: { onText: (text: string) => void; onErro
     )
   }
 
+  /** Stops listening and drops any speech not yet turned into text. */
+  function discard() {
+    if (state() !== "recording") return
+    discarding = true
+    setState("transcribing")
+    session?.stop()
+  }
+
   onCleanup(() => {
     disposed = true
     session?.stop()
   })
 
-  return { state, toggle }
+  return { state, toggle, discard }
 }
 
 export function VoiceButton(props: { state: VoiceState; onToggle: () => void }) {

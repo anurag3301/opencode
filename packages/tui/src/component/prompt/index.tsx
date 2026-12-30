@@ -1428,6 +1428,8 @@ export function Prompt(props: PromptProps) {
     // history records exactly what was submitted instead of the live store
     // (which may have absorbed mid-flight typing). Failure paths restore the
     // snapshot unless the user has started typing something new.
+    // Sending ends the user's turn. Leaving the mic on would keep the spoken reply quiet, and could hear it.
+    if (voiceMode.mode() === "full") voice.discard()
     const currentMode = store.mode
     // A skill typed as `@skill-id` instead of picked from the popup still attaches, as the skills docs describe.
     const typedSkills =
