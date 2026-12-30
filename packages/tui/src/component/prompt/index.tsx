@@ -100,6 +100,7 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
+import { createVoiceInput, VoiceButton } from "./voice"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -516,8 +517,27 @@ export function Prompt(props: PromptProps) {
     ),
   )
 
+  const voice = createVoiceInput({
+    onText: (text) => {
+      // Phrases arrive while the user may be typing, so space them against whatever sits before the cursor.
+      const before = input.cursorOffset > 0 ? input.getTextRange(input.cursorOffset - 1, input.cursorOffset) : ""
+      input.insertText(before && !/\s/.test(before) ? ` ${text}` : text)
+    },
+    onError: (message) => toast.show({ title: "Voice input", message, variant: "error", duration: 8000 }),
+  })
+
   const promptCommands = createMemo(() =>
     [
+      {
+        title: "Toggle voice input",
+        name: "prompt.voice",
+        category: "Prompt",
+        enabled: !disabled(),
+        run: () => {
+          void voice.toggle()
+          dialog.clear()
+        },
+      },
       {
         title: "Clear prompt",
         name: "prompt.clear",
@@ -754,6 +774,11 @@ export function Prompt(props: PromptProps) {
     priority: 1,
     enabled: !disabled(),
     bindings: ["prompt.queue", "prompt.images.view"],
+  }))
+
+  Keymap.createLayer(() => ({
+    enabled: !disabled(),
+    bindings: ["prompt.voice"],
   }))
 
   Keymap.createLayer(() => ({
@@ -2108,6 +2133,7 @@ export function Prompt(props: PromptProps) {
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
               />
+              <VoiceButton state={voice.state()} onToggle={() => void voice.toggle()} />
             </box>
           </box>
         </box>
