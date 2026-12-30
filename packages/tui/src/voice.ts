@@ -98,9 +98,14 @@ export function voiceHome() {
   return path.join(data, "opencode", "voice")
 }
 
+export function voicePython() {
+  return path.join(voiceHome(), "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
+}
+
 export const SETUP_HINT = [
   `python3 -m venv ${path.join(voiceHome(), "venv")}`,
-  `${path.join(voiceHome(), "venv", "bin", "pip")} install faster-whisper`,
+  `${path.join(voiceHome(), "venv", "bin", "pip")} install faster-whisper piper-tts`,
+  `${path.join(voiceHome(), "venv", "bin", "python")} -m piper_tts.download_voices --download-dir ${path.join(voiceHome(), "voices")} en_US-lessac-medium`,
 ].join(" && ")
 
 /**
@@ -114,7 +119,7 @@ export async function dictate(input: {
   const recorder = recorders().find((item) => which(item.command))
   if (!recorder)
     throw new VoiceError("No audio recorder found. Install pipewire (pw-record), alsa-utils (arecord) or ffmpeg.")
-  const python = path.join(voiceHome(), "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
+  const python = voicePython()
   if (!existsSync(python)) throw new VoiceError(`Voice input is not set up. Run: ${SETUP_HINT}`)
 
   const mic = spawn(recorder.command, recorder.args, { stdio: ["ignore", "pipe", "pipe"] })

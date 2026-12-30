@@ -102,6 +102,7 @@ import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 import { createVoiceInput, VoiceButton } from "./voice"
 import { useVoiceMode } from "../../prompt/voice-mode"
+import { shutdownSpeech, stopSpeaking, warmSpeech } from "../../speech"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -531,6 +532,12 @@ export function Prompt(props: PromptProps) {
   createEffect(() => {
     if (voiceMode.mode() === "off" && voice.state() === "recording") void voice.toggle()
   })
+  createEffect(() => {
+    const listening = voice.state() === "recording"
+    voiceMode.setListening(listening)
+    if (listening) stopSpeaking()
+  })
+  onCleanup(() => voiceMode.setListening(false))
 
   const promptCommands = createMemo(() =>
     [
@@ -547,6 +554,9 @@ export function Prompt(props: PromptProps) {
             return
           }
           voiceMode.set(mode)
+          if (mode === "full")
+            warmSpeech((message) => toast.show({ title: "Voice output", message, variant: "error", duration: 8000 }))
+          else shutdownSpeech()
           toast.show({
             message: { off: "Voice off", mic: "Voice: microphone only", full: "Voice: microphone and speech" }[mode],
             variant: "info",

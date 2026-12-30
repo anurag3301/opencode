@@ -91,6 +91,7 @@ import { useToast } from "../../ui/toast"
 import stripAnsi from "strip-ansi"
 import { usePromptRef } from "../../context/prompt"
 import { usePromptRestore } from "../../prompt/restore"
+import { useSpeechFollower } from "../../prompt/speech-follower"
 import { appendToSessionPrompt, clearRestoredSessionPrompt } from "../../component/prompt/draft-stash"
 import type { ProjectedPrompt } from "../../prompt/codec"
 import { deduplicateVisibleImages } from "../../prompt/attachment"
@@ -200,6 +201,7 @@ export function Session(props: {
   const embedded = () => props.sessionID !== undefined
   const docked = () => embedded() && props.presentation === "panel"
   const currentSessionID = () => props.sessionID ?? route.sessionID
+  useSpeechFollower(() => (embedded() ? undefined : currentSessionID()))
   const sessionID = currentSessionID()
   const slackID = embedded() ? `${NAVIGATION_SLACK_ID}-${sessionID}` : NAVIGATION_SLACK_ID
   const jumpID = embedded() ? `session-jump-to-latest-${sessionID}` : "session-jump-to-latest"
