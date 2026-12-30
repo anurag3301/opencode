@@ -101,6 +101,7 @@ import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 import { createVoiceInput, VoiceButton } from "./voice"
+import { useVoiceMode } from "../../prompt/voice-mode"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -526,13 +527,37 @@ export function Prompt(props: PromptProps) {
     onError: (message) => toast.show({ title: "Voice input", message, variant: "error", duration: 8000 }),
   })
 
+  const voiceMode = useVoiceMode()
+  createEffect(() => {
+    if (voiceMode.mode() === "off" && voice.state() === "recording") void voice.toggle()
+  })
+
   const promptCommands = createMemo(() =>
     [
+      {
+        title: "Voice mode",
+        name: "prompt.voice.mode",
+        category: "Prompt",
+        slash: { name: "voice", arguments: true as const },
+        run: (argument?: string) => {
+          const value = argument?.trim() ?? ""
+          const mode = value === "" ? "full" : value === "mic" || value === "off" ? value : undefined
+          if (!mode) {
+            toast.show({ message: "Usage: /voice [mic|off]", variant: "warning" })
+            return
+          }
+          voiceMode.set(mode)
+          toast.show({
+            message: { off: "Voice off", mic: "Voice: microphone only", full: "Voice: microphone and speech" }[mode],
+            variant: "info",
+          })
+        },
+      },
       {
         title: "Toggle voice input",
         name: "prompt.voice",
         category: "Prompt",
-        enabled: !disabled(),
+        enabled: !disabled() && voiceMode.mode() !== "off",
         run: () => {
           void voice.toggle()
           dialog.clear()
@@ -2133,7 +2158,9 @@ export function Prompt(props: PromptProps) {
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
               />
-              <VoiceButton state={voice.state()} onToggle={() => void voice.toggle()} />
+              <Show when={voiceMode.mode() !== "off"}>
+                <VoiceButton state={voice.state()} onToggle={() => void voice.toggle()} />
+              </Show>
             </box>
           </box>
         </box>
