@@ -1,18 +1,22 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
 import path from "node:path"
+import { Schema } from "effect"
+import { createSignal } from "solid-js"
 import { SETUP_HINT, VoiceError, voiceHome, voicePython } from "./voice"
 
 // Runs inside the voice venv: `python -c <script> <voice.onnx>`, reading one JSON command per line on stdin:
-// {"say": text} queues a phrase and {"stop": true} drops everything queued and silences what is playing. Phrases are
+// {"say": text} queues a phrase and {"stop": true} drops everything queued and silences what is playing. It prints
+// {"speaking": bool} on stdout whenever speech starts or ends. Phrases are
 // synthesized with Piper and streamed as raw PCM to a player process, which is kept between phrases so speech is
 // gapless and closed once idle so the audio device is released.
 const SPEAK_SCRIPT = `
-import sys, os, json, queue, shutil, subprocess, threading
+import sys, os, json, queue, shutil, subprocess, threading, time
 from piper_tts import PiperVoice
 
 voice = PiperVoice.load(sys.argv[1])
-rate = str(voice.config.sample_rate)
+sample_rate = voice.config.sample_rate
+rate = str(sample_rate)
 players = [
     ["pw-cat", "--playback", "--rate", rate, "--channels", "1", "--format", "s16", "-"],
     ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", rate, "-c", "1", "-"],
@@ -23,7 +27,10 @@ if command is None:
     sys.exit("No audio player found")
 
 lock = threading.Lock()
+report_lock = threading.Lock()
 jobs = queue.Queue()
+# "until" estimates when the audio written so far finishes playing.
+status = {"busy": False, "until": 0.0, "reported": False, "quiet": 0}
 generation = 0
 active = []
 
@@ -45,7 +52,8 @@ def play(pcm, token):
         process.stdin.write(pcm)
         process.stdin.flush()
     except (BrokenPipeError, OSError, ValueError):
-        pass
+        return
+    status["until"] = max(status["until"], time.monotonic()) + len(pcm) / (sample_rate * 2)
 
 def speak():
     while True:
@@ -57,10 +65,14 @@ def speak():
                 if process is not None:
                     process.stdin.close()
             continue
-        for chunk in voice.synthesize(text):
-            if token != generation:
-                break
-            play(chunk.audio_int16_bytes, token)
+        status["busy"] = True
+        try:
+            for chunk in voice.synthesize(text):
+                if token != generation:
+                    break
+                play(chunk.audio_int16_bytes, token)
+        finally:
+            status["busy"] = False
 
 def stop():
     global generation
@@ -71,8 +83,37 @@ def stop():
                 process.kill()
             process.wait()
         active.clear()
+    while not jobs.empty():
+        try:
+            jobs.get_nowait()
+        except queue.Empty:
+            break
+    status["busy"] = False
+    status["until"] = 0.0
+    report(False)
+
+def speaking():
+    return status["busy"] or not jobs.empty() or time.monotonic() < status["until"] + 0.3
+
+# Prints {"speaking": bool} when it changes. Going quiet waits out a short spell, so the gap between two queued
+# phrases does not flicker; \`force\` skips that wait.
+def report(force=None):
+    with report_lock:
+        now = speaking() if force is None else force
+        status["quiet"] = 0 if now else status["quiet"] + 1
+        if not now and force is None and status["quiet"] < 3:
+            return
+        if now != status["reported"]:
+            status["reported"] = now
+            print(json.dumps({"speaking": now}), flush=True)
+
+def monitor():
+    while True:
+        time.sleep(0.1)
+        report()
 
 threading.Thread(target=speak, daemon=True).start()
+threading.Thread(target=monitor, daemon=True).start()
 for line in sys.stdin:
     command_line = json.loads(line)
     if "say" in command_line:
@@ -87,8 +128,15 @@ export function voiceName() {
   return process.env.OPENCODE_VOICE_SPEECH_VOICE ?? "en_US-lessac-medium"
 }
 
+const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ speaking: Schema.Boolean })))
+const [speaking, setSpeaking] = createSignal(false)
+
+/** True from the first phrase being prepared until the last one finishes playing. */
+export { speaking }
+
 let worker: ChildProcess | undefined
 let reported = false
+let muted = false
 
 /** Starts the speech engine if it is not running; reports a setup problem at most once per session of voice. */
 export function warmSpeech(onError: (message: string) => void) {
@@ -104,9 +152,18 @@ export function warmSpeech(onError: (message: string) => void) {
     return
   }
 
-  const child = spawn(voicePython(), ["-c", SPEAK_SCRIPT, model], { stdio: ["pipe", "ignore", "pipe"] })
+  const child = spawn(voicePython(), ["-c", SPEAK_SCRIPT, model], { stdio: ["pipe", "pipe", "pipe"] })
   let log = ""
+  let buffered = ""
   child.stderr.on("data", (chunk: Buffer) => (log += chunk.toString()))
+  child.stdout.on("data", (chunk: Buffer) => {
+    const lines = (buffered + chunk.toString()).split("\n")
+    buffered = lines.pop() ?? ""
+    lines.forEach((line) => {
+      const status = decodeStatus(line)
+      if (status._tag === "Some" && worker === child) setSpeaking(status.value.speaking)
+    })
+  })
   child.stdin.on("error", () => {})
   child.once("error", (error) => {
     if (worker === child) worker = undefined
@@ -115,6 +172,7 @@ export function warmSpeech(onError: (message: string) => void) {
   child.once("close", (code) => {
     if (worker !== child) return
     worker = undefined
+    setSpeaking(false)
     if (code === 0) return
     const detail = log.trim().split("\n").at(-1)
     fail(onError, new VoiceError(`Speech stopped: ${detail ?? `exit code ${code}`}`))
@@ -124,17 +182,32 @@ export function warmSpeech(onError: (message: string) => void) {
 }
 
 export function speak(text: string, onError: (message: string) => void) {
+  if (muted) return
   warmSpeech(onError)?.stdin?.write(JSON.stringify({ say: text }) + "\n")
 }
 
 /** Silences what is playing and drops what is queued, keeping the engine loaded. */
 export function stopSpeaking() {
+  muted = false
+  silence()
+}
+
+/** Like `stopSpeaking`, and also drops whatever the current reply has yet to say; a new prompt speaks again. */
+export function muteSpeech() {
+  muted = true
+  silence()
+}
+
+function silence() {
+  setSpeaking(false)
   worker?.stdin?.write(JSON.stringify({ stop: true }) + "\n")
 }
 
 /** Silences everything and unloads the engine. */
 export function shutdownSpeech() {
   reported = false
+  muted = false
+  setSpeaking(false)
   const child = worker
   worker = undefined
   child?.stdin?.end()

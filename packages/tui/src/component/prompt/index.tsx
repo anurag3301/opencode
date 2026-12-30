@@ -100,9 +100,9 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
-import { createVoiceInput, VoiceButton } from "./voice"
+import { createVoiceInput, StopSpeakingButton, VoiceButton } from "./voice"
 import { useVoiceMode } from "../../prompt/voice-mode"
-import { shutdownSpeech, stopSpeaking, warmSpeech } from "../../speech"
+import { muteSpeech, shutdownSpeech, speaking, stopSpeaking, warmSpeech } from "../../speech"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -2168,9 +2168,14 @@ export function Prompt(props: PromptProps) {
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
               />
-              <Show when={voiceMode.mode() !== "off"}>
-                <VoiceButton state={voice.state()} onToggle={() => void voice.toggle()} />
-              </Show>
+              <box flexDirection="row" flexShrink={0}>
+                <Show when={speaking()}>
+                  <StopSpeakingButton onStop={muteSpeech} />
+                </Show>
+                <Show when={voiceMode.mode() !== "off"}>
+                  <VoiceButton state={voice.state()} onToggle={() => void voice.toggle()} />
+                </Show>
+              </box>
             </box>
           </box>
         </box>

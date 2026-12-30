@@ -57,33 +57,48 @@ export function createVoiceInput(props: { onText: (text: string) => void; onErro
 }
 
 export function VoiceButton(props: { state: VoiceState; onToggle: () => void }) {
+  return (
+    <PromptIconButton
+      id="prompt.voice"
+      active={props.state === "recording"}
+      label={props.state === "transcribing" ? "🎤 …" : "🎤"}
+      onPress={props.onToggle}
+    />
+  )
+}
+
+/** Shown only while a reply is being read aloud; pressing it silences the speech. */
+export function StopSpeakingButton(props: { onStop: () => void }) {
+  return <PromptIconButton id="prompt.voice.stop" active label="🔇" onPress={props.onStop} />
+}
+
+function PromptIconButton(props: { id: string; active: boolean; label: string; onPress: () => void }) {
   const theme = useTheme()
   const [hovered, setHovered] = createSignal(false)
-  const listening = () => props.state === "recording"
   const color = () => {
-    if (listening()) return theme.text.base
+    if (props.active) return theme.text.base
     return hovered() ? theme.text.action.primary.base : theme.text.muted
   }
 
   return (
     <box
-      id="prompt.voice"
+      id={props.id}
       flexShrink={0}
       paddingLeft={1}
       paddingRight={1}
       backgroundColor={
-        listening() ? tint(theme.background.raised.base, theme.text.feedback.warning.base, 0.55) : undefined
+        props.active ? tint(theme.background.raised.base, theme.text.feedback.warning.base, 0.55) : undefined
       }
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
       onMouseUp={(event: MouseEvent) => {
         if (event.button !== 0) return
         event.stopPropagation()
-        props.onToggle()
+        props.onPress()
       }}
     >
       <text fg={color()} wrapMode="none">
-        {props.state === "transcribing" ? "🎤 …" : "🎤"}
+        {props.label}
       </text>
     </box>
   )
